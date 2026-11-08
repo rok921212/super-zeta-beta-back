@@ -6,6 +6,10 @@ const { syncMatchDataTeamsForGroup } = require('./matchData.controller.js');
 const mongoose = require('mongoose');
 // Default assets — built-in unless an admin set their own (admin panel).
 const { getTeamDefaults } = require('../services/teamDefaults.js');
+const { planRow, candidatesFor } = require('../utils/teamBulkImport.js');
+
+// Only while the old unique teamTag index is still on the cluster.
+const DUPLICATE_TAG_INDEX_MSG = 'The database still has the old unique-tag rule; run scripts/drop-teamtag-unique.js';
 
 const MAX_PLAYERS = 100; // sanity cap — adjust to your real roster limit
 
@@ -161,7 +165,7 @@ const createTeam = async (req, res) => {
     res.status(201).json(sanitizeTeam(savedTeam.toObject(), req.session?.userId));
   } catch (err) {
     if (err.code === 11000) {
-      return res.status(409).json({ error: 'A team with that tag already exists' });
+      return res.status(409).json({ error: DUPLICATE_TAG_INDEX_MSG });
     }
     console.error(`[ERROR] team=create-failed msg=${err.message}`);
     res.status(400).json({ error: err.message });
@@ -209,12 +213,14 @@ function applyCsvUpdate(team, raw, defaults) {
 }
 
 // ─── Bulk-create / update teams (CSV import) ────────────────────────────
-// Same per-team rules as createTeam, run in a loop so one bad row (a stale
-// tag, a malformed player UID) can't sink the rest of a 100+-team import.
-// A tag that already exists updates that team (applyCsvUpdate) instead.
-// Sequential, not Promise.all: keeps unique-tag (E11000) errors attributable
-// to the exact team that caused them and avoids hammering the connection
-// pool with a huge batch of concurrent writes.
+// Same per-team rules as createTeam, run in a loop so one bad row (a malformed
+// player UID, a missing target) can't sink the rest of a 100+-team import.
+// Tags are NOT unique any more: each row says whether it creates a new team
+// or updates a picked one (action / targetId, see utils/teamBulkImport.js).
+// A row with no action whose tag the user already has fails 'needs-decision'
+// and nothing is written, so an existing team is never updated silently.
+// Sequential, not Promise.all: keeps errors attributable to the exact team
+// and avoids hammering the connection pool with a huge batch of writes.
 const MAX_BULK_TEAMS = 1000;
 
 const bulkImportTeams = async (req, res) => {
@@ -234,14 +240,23 @@ const bulkImportTeams = async (req, res) => {
     const tagsInThisBatch = new Set();
     const defaults = await getTeamDefaults();
 
-    // Teams that already exist under one of these tags get updated instead
-    // of failing on the unique-tag index. One read for the whole batch.
+    // One read for the whole batch: every team with one of these tags, plus
+    // every picked update target (a target can carry a different tag).
     const tags = [...new Set(teams.map(t => t?.teamTag).filter(t => typeof t === 'string' && t))];
-    const existingByTag = new Map(
-      (await Team.find({ teamTag: { $in: tags } })).map(t => [t.teamTag, t])
-    );
-    const isAdmin = existingByTag.size ? await isRequesterAdmin(req) : false;
+    const targetIds = [...new Set(teams.map(t => t?.targetId).filter(id => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id)))];
+    const existing = await Team.find({ $or: [{ teamTag: { $in: tags } }, { _id: { $in: targetIds } }] });
+    const byTag = new Map();
+    const byId = new Map();
+    for (const t of existing) {
+      byId.set(String(t._id), t);
+      if (!byTag.has(t.teamTag)) byTag.set(t.teamTag, []);
+      byTag.get(t.teamTag).push(t);
+    }
+    const userId = req.session.userId;
+    const isAdmin = existing.length ? await isRequesterAdmin(req) : false;
+    const ctx = { byTag, byId, userId, isAdmin };
     const changedTeamIds = [];
+    const updatedIds = new Set();
 
     for (const raw of teams) {
       const { teamFullName, teamTag, logo, teamFlag, players } = raw || {};
@@ -264,17 +279,21 @@ const bulkImportTeams = async (req, res) => {
           if (!validation.ok) throw new Error(validation.error);
         }
 
-        const existing = existingByTag.get(teamTag);
-        if (existing) {
-          if (!isAdmin && existing.createdBy && String(existing.createdBy) !== String(req.session.userId)) {
-            throw new Error('A team with that tag already exists and belongs to another account');
+        const plan = planRow(raw, ctx);
+        if (plan.kind === 'fail') throw new Error(plan.reason);
+
+        if (plan.kind === 'update') {
+          const target = plan.team;
+          if (updatedIds.has(String(target._id))) {
+            throw new Error('That team is already updated by another row of this import');
           }
-          const changed = applyCsvUpdate(existing, raw, defaults);
+          updatedIds.add(String(target._id));
           tagsInThisBatch.add(teamTag);
+          const changed = applyCsvUpdate(target, raw, defaults);
           if (!changed) { unchangedCount++; continue; }
-          const savedTeam = await existing.save();
+          const savedTeam = await target.save();
           changedTeamIds.push(savedTeam._id);
-          updated.push(sanitizeTeam(savedTeam.toObject(), req.session?.userId));
+          updated.push(sanitizeTeam(savedTeam.toObject(), userId));
           continue;
         }
 
@@ -287,14 +306,16 @@ const bulkImportTeams = async (req, res) => {
           teamTag,
           logo: finalLogo,
           teamFlag: finalFlag,
-          createdBy: req.session.userId,
+          createdBy: userId,
           players: normalizedPlayers,
         });
         const savedTeam = await team.save();
         tagsInThisBatch.add(teamTag);
-        created.push(sanitizeTeam(savedTeam.toObject(), req.session?.userId));
+        created.push(sanitizeTeam(savedTeam.toObject(), userId));
       } catch (err) {
-        const reason = err.code === 11000 ? 'A team with that tag already exists' : err.message;
+        // 11000 only while the old unique teamTag index is still on the
+        // cluster (scripts/drop-teamtag-unique.js removes it).
+        const reason = err.code === 11000 ? DUPLICATE_TAG_INDEX_MSG : err.message;
         failed.push({ teamFullName: label, teamTag, reason });
       }
     }
@@ -321,6 +342,46 @@ const bulkImportTeams = async (req, res) => {
   } catch (err) {
     console.error(`[ERROR] team=bulk-import-failed msg=${err.message}`);
     res.status(400).json({ error: err.message });
+  }
+};
+
+// ─── Which CSV tags the user already has (before a bulk import) ─────────
+// The importer asks the user, per clashing tag, whether to update one of
+// these teams or create a new one. Only teams the user may change and has
+// not hidden are listed; anything else is simply created anew.
+const checkBulkImportTags = async (req, res) => {
+  try {
+    const { tags } = req.body || {};
+    if (!Array.isArray(tags) || tags.length === 0) {
+      return res.status(400).json({ error: 'tags must be a non-empty array' });
+    }
+    if (tags.length > MAX_BULK_TEAMS) {
+      return res.status(400).json({ error: `Cannot check more than ${MAX_BULK_TEAMS} tags in one request` });
+    }
+    const wanted = [...new Set(tags.filter(t => typeof t === 'string' && t))];
+    const teams = await Team.find({ teamTag: { $in: wanted } })
+      .select('teamFullName teamTag logo teamFlag createdBy hiddenBy players.playerId')
+      .sort({ updatedAt: -1 })
+      .lean();
+    const userId = req.session.userId;
+    const isAdmin = teams.length ? await isRequesterAdmin(req) : false;
+    const matches = {};
+    for (const t of candidatesFor(teams, userId, isAdmin)) {
+      if (!matches[t.teamTag]) matches[t.teamTag] = [];
+      matches[t.teamTag].push({
+        _id: t._id,
+        teamFullName: t.teamFullName,
+        teamTag: t.teamTag,
+        logo: t.logo,
+        teamFlag: t.teamFlag,
+        playersCount: t.players?.length || 0,
+        playerIds: (t.players || []).map(p => p.playerId).filter(Boolean),
+      });
+    }
+    res.json({ matches });
+  } catch (err) {
+    console.error(`[ERROR] team=bulk-import-check-failed msg=${err.message}`);
+    res.status(500).json({ error: err.message });
   }
 };
 
@@ -539,7 +600,7 @@ const updateTeam = async (req, res) => {
     res.json(sanitizeTeam(updatedTeam, req.session?.userId));
   } catch (err) {
     if (err.code === 11000) {
-      return res.status(409).json({ error: 'A team with that tag already exists' });
+      return res.status(409).json({ error: DUPLICATE_TAG_INDEX_MSG });
     }
     console.error(`[ERROR] team=update-failed msg=${err.message}`);
     res.status(400).json({ error: err.message });
@@ -686,6 +747,7 @@ const removeMultiplePlayersFromTeam = async (req, res) => {
 module.exports = {
   createTeam,
   bulkImportTeams,
+  checkBulkImportTags,
   bulkSearchTeams,
   getAllTeams,
   getTeamById,

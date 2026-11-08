@@ -15,6 +15,9 @@ const requireAuth = require('../authMiddleware.js');
 router.post('/teams', requireAuth, invalidateCacheMiddleware(['cache:/api/teams', 'cache:/api/matches', 'cache:/api/groups']), teamController.createTeam);
 
 // Bulk-create teams (CSV import) — same rules as createTeam, one bad row can't sink the batch
+// Which CSV tags the user already has: the importer asks update-or-create per clash
+router.post('/teams/bulk-import/check', requireAuth, teamController.checkBulkImportTags);
+
 router.post('/teams/bulk-import', requireAuth, invalidateCacheMiddleware(['cache:/api/teams', 'cache:/api/matches', 'cache:/api/groups']), teamController.bulkImportTeams);
 
 // Get all teams

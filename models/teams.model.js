@@ -11,7 +11,9 @@ const PlayerSchema = new Schema({
 
 const TeamSchema = new Schema({
   teamFullName: { type: String, required: true },
-  teamTag: { type: String, required: true, unique: true }, // creates its own unique index
+  // Not unique: two teams may share a tag (the CSV import asks update-or-create).
+  // The old unique index is removed by scripts/drop-teamtag-unique.js.
+  teamTag: { type: String, required: true, index: true },
   logo: { type: String },
   teamFlag: { type: String },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User' }, // owner; null = legacy/unclaimed team
