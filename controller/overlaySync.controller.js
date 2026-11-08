@@ -102,6 +102,15 @@ async function announce(userId, payload, previous = null) {
 // with its flag. Unset = on, the behaviour before the switch existed.
 const logoFlagShape = (lf) => ({ on: lf?.on !== false, stamp: Number(lf?.stamp) || 0 });
 
+// Info tile (DisplayHud): the view and built-in theme the account's Info overlay link shows.
+const INFO_VIEW_RE = /^[A-Za-z0-9_]{1,40}$/;
+const INFO_THEME_RE = /^Theme\d{1,3}$/;
+const overlayInfoShape = (oi) => ({
+  view: typeof oi?.view === 'string' && INFO_VIEW_RE.test(oi.view) ? oi.view : 'OverAllData',
+  theme: typeof oi?.theme === 'string' && INFO_THEME_RE.test(oi.theme) ? oi.theme : null,
+  stamp: Number(oi?.stamp) || 0,
+});
+
 // The account's API-enabled round, if it has one.
 const apiRoundOf = (userId) => Round.findOne({ createdBy: userId, apiEnable: true }).select('_id tournamentId').lean();
 
@@ -124,8 +133,8 @@ async function followApiRound(userId, tournamentId, roundId) {
 
 const getOverlaySync = async (req, res) => {
   try {
-    const user = await User.findById(req.session.userId).select('overlaySync overlayKey logoFlag').lean();
-    res.json({ ...publicShape(user?.overlaySync), key: user?.overlayKey || null, logoFlag: logoFlagShape(user?.logoFlag) });
+    const user = await User.findById(req.session.userId).select('overlaySync overlayKey logoFlag overlayInfo').lean();
+    res.json({ ...publicShape(user?.overlaySync), key: user?.overlayKey || null, logoFlag: logoFlagShape(user?.logoFlag), overlayInfo: overlayInfoShape(user?.overlayInfo) });
   } catch (err) {
     console.error('[overlay-sync] get failed:', err);
     res.status(500).json({ message: 'Server error' });
@@ -207,8 +216,8 @@ const resolveOverlaySync = async (req, res) => {
     const tournament = await Tournament.findById(tournamentId).select('userId').lean();
     if (!tournament?.userId) return res.json({ target: null, stamp: 0 });
 
-    const user = await User.findById(tournament.userId).select('overlaySync logoFlag').lean();
-    res.json({ ...(await liveShape(user?.overlaySync)), logoFlag: logoFlagShape(user?.logoFlag) });
+    const user = await User.findById(tournament.userId).select('overlaySync logoFlag overlayInfo').lean();
+    res.json({ ...(await liveShape(user?.overlaySync)), logoFlag: logoFlagShape(user?.logoFlag), overlayInfo: overlayInfoShape(user?.overlayInfo) });
   } catch (err) {
     console.error('[overlay-sync] resolve failed:', err);
     res.status(500).json({ error: err.message });
@@ -222,9 +231,9 @@ const resolveOverlaySyncByKey = async (req, res) => {
     const { key } = req.params;
     if (!KEY_RE.test(String(key))) return res.status(400).json({ error: 'Invalid key' });
 
-    const user = await User.findOne({ overlayKey: key }).select('overlaySync logoFlag').lean();
+    const user = await User.findOne({ overlayKey: key }).select('overlaySync logoFlag overlayInfo').lean();
     if (!user) return res.json({ target: null, stamp: 0 });
-    res.json({ ...(await liveShape(user.overlaySync)), logoFlag: logoFlagShape(user.logoFlag) });
+    res.json({ ...(await liveShape(user.overlaySync)), logoFlag: logoFlagShape(user.logoFlag), overlayInfo: overlayInfoShape(user.overlayInfo) });
   } catch (err) {
     console.error('[overlay-sync] resolve by key failed:', err);
     res.status(500).json({ error: err.message });
@@ -240,6 +249,30 @@ const resolveOverlaySyncByKey = async (req, res) => {
 const PAGE_VIEWS = new Set(['MatchData', 'OverAllData']);
 const MAX_PAGE = 50;
 
+// The control rooms a command from the panel goes to, after checking the
+// tournament / round belong to the caller. Overlays on a permanent link or a
+// sync redirect render (and sit in the room of) the account's sync target, not
+// the round picked in the panel, so the command goes to both rooms.
+// Returns { rooms } or { status, message }.
+async function ownedControlRooms(userId, tournamentId, roundId) {
+  if (!isId(tournamentId) || !isId(roundId)) return { status: 400, message: 'tournamentId and roundId are required' };
+  const [tournament, round] = await Promise.all([
+    Tournament.findById(tournamentId).select('userId').lean(),
+    Round.findById(roundId).select('tournamentId').lean(),
+  ]);
+  if (!tournament || !round || String(round.tournamentId) !== String(tournamentId)) {
+    return { status: 404, message: 'Tournament or round not found' };
+  }
+  if (String(tournament.userId) !== String(userId)) return { status: 403, message: 'Not your tournament' };
+  const user = await User.findById(userId).select('overlaySync').lean();
+  const target = user?.overlaySync;
+  const rooms = new Set([`round:${tournamentId}:${roundId}:control`]);
+  if (target?.tournamentId && target?.roundId) rooms.add(`round:${target.tournamentId}:${target.roundId}:control`);
+  return { rooms: [...rooms] };
+}
+
+const validPage = (page) => page === null || (Number.isInteger(page) && page >= 0 && page <= MAX_PAGE);
+
 const sendOverlayPage = async (req, res) => {
   try {
     const { tournamentId, roundId, view } = req.body || {};
@@ -248,36 +281,54 @@ const sendOverlayPage = async (req, res) => {
       return res.status(400).json({ message: 'tournamentId and roundId are required' });
     }
     if (!PAGE_VIEWS.has(view)) return res.status(400).json({ message: 'Unknown view' });
-    if (page !== null && !(Number.isInteger(page) && page >= 0 && page <= MAX_PAGE)) {
-      return res.status(400).json({ message: 'page must be a page index or null' });
-    }
+    if (!validPage(page)) return res.status(400).json({ message: 'page must be a page index or null' });
 
-    const [tournament, round] = await Promise.all([
-      Tournament.findById(tournamentId).select('userId').lean(),
-      Round.findById(roundId).select('tournamentId').lean(),
-    ]);
-    if (!tournament || !round || String(round.tournamentId) !== String(tournamentId)) {
-      return res.status(404).json({ message: 'Tournament or round not found' });
-    }
-    if (String(tournament.userId) !== String(req.session.userId)) {
-      return res.status(403).json({ message: 'Not your tournament' });
-    }
-
-    // Overlays on a permanent link or a sync redirect render (and sit in the
-    // room of) the account's sync target, not the round picked in the panel,
-    // so the command goes to both rooms.
-    const user = await User.findById(req.session.userId).select('overlaySync').lean();
-    const target = user?.overlaySync;
-    const rooms = new Set([`round:${tournamentId}:${roundId}:control`]);
-    if (target?.tournamentId && target?.roundId) rooms.add(`round:${target.tournamentId}:${target.roundId}:control`);
+    const owned = await ownedControlRooms(req.session.userId, tournamentId, roundId);
+    if (!owned.rooms) return res.status(owned.status).json({ message: owned.message });
 
     const pageCmd = { view, page, stamp: Date.now() };
-    getSocket().to([...rooms]).emit('publicDataInvalidated', {
+    getSocket().to(owned.rooms).emit('publicDataInvalidated', {
       tournamentId, roundId, scope: 'round', reason: 'overlayPage', pageCmd,
     });
     res.json(pageCmd);
   } catch (err) {
     console.error('[overlay-sync] page command failed:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+// Info tile (DisplayHud): switches the account's single Info overlay link to
+// `view` in `theme` (the theme picked on the website), and for a ranking
+// also holds `page` (null = back to the timer).
+// Stored, so an Info overlay opened later comes up on it (the overlay-sync
+// answers carry `overlayInfo`), and pushed live. The push rides the existing
+// rev-less 'overlayPage' event — the local relay already forwards that one
+// without touching its caches — with `pageCmd.info` carrying the view.
+// rankingPager.ts acts on `pageCmd.view` / `page` only for a ranking view, and
+// ignores the 'Info' marker used for every other view.
+const sendOverlayInfo = async (req, res) => {
+  try {
+    const { tournamentId, roundId, view } = req.body || {};
+    const page = req.body?.page ?? null;
+    if (typeof view !== 'string' || !INFO_VIEW_RE.test(view)) return res.status(400).json({ message: 'Unknown view' });
+    const theme = req.body?.theme ?? null;
+    if (theme !== null && !(typeof theme === 'string' && INFO_THEME_RE.test(theme))) return res.status(400).json({ message: 'Unknown theme' });
+    if (!validPage(page)) return res.status(400).json({ message: 'page must be a page index or null' });
+
+    const owned = await ownedControlRooms(req.session.userId, tournamentId, roundId);
+    if (!owned.rooms) return res.status(owned.status).json({ message: owned.message });
+
+    const stamp = Date.now();
+    const overlayInfo = { view, theme, stamp };
+    await User.updateOne({ _id: req.session.userId }, { $set: { overlayInfo } });
+    const isRanking = PAGE_VIEWS.has(view);
+    const pageCmd = { view: isRanking ? view : 'Info', page: isRanking ? page : null, stamp, info: overlayInfo };
+    getSocket().to(owned.rooms).emit('publicDataInvalidated', {
+      tournamentId, roundId, scope: 'round', reason: 'overlayPage', pageCmd,
+    });
+    res.json(pageCmd);
+  } catch (err) {
+    console.error('[overlay-sync] info command failed:', err);
     res.status(500).json({ message: 'Server error' });
   }
 };
@@ -306,4 +357,4 @@ const setLogoFlag = async (req, res) => {
   }
 };
 
-module.exports = { getOverlaySync, setOverlaySync, clearOverlaySync, sendOverlayPage, setLogoFlag, resolveOverlaySync, resolveOverlaySyncByKey, followApiRound };
+module.exports = { getOverlaySync, setOverlaySync, clearOverlaySync, sendOverlayPage, sendOverlayInfo, setLogoFlag, resolveOverlaySync, resolveOverlaySyncByKey, followApiRound };

@@ -50,6 +50,16 @@ const userSchema = new mongoose.Schema({
     }, { _id: false }),
     select: false,
   },
+  // Info tile on DisplayHud (overlaySync.controller.js sendOverlayInfo): the
+  // view the account's single Info overlay link shows right now.
+  overlayInfo: {
+    type: new mongoose.Schema({
+      view: { type: String, default: 'OverAllData' },
+      theme: { type: String, default: null },
+      stamp: { type: Number, default: 0 },
+    }, { _id: false }),
+    select: false,
+  },
   // Permanent overlay links: the public id in /public/live/<overlayKey> and
   // /o/<publicId>?k=<overlayKey>. Those links name no tournament or round and
   // render whatever `overlaySync` points at. Created the first time permanent
