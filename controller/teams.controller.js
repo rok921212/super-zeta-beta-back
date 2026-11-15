@@ -39,6 +39,17 @@ async function canMutateTeam(req, createdBy) {
   return !!requester?.isAdmin;
 }
 
+// Deleting a team is narrower than editing it: admins, sub-admins, official
+// accounts and the team's own creator only. A legacy team (no createdBy) is
+// no longer deletable by every signed-in user, and public editors (event
+// codes, publicTeams.controller.js) can never delete anything.
+async function canDeleteTeam(req, createdBy) {
+  if (!req.session?.userId) return false;
+  if (createdBy && String(createdBy) === String(req.session.userId)) return true;
+  const u = await User.findById(req.session.userId).select('isAdmin isSubAdmin isOfficial').lean();
+  return !!(u?.isAdmin || u?.isSubAdmin || u?.isOfficial);
+}
+
 async function isRequesterAdmin(req) {
   if (!req.session?.userId) return false;
   const requester = await User.findById(req.session.userId).select('isAdmin').lean();
@@ -78,11 +89,27 @@ function normalizePlayers(players, defaultPhoto) {
   return players
     .slice(0, MAX_PLAYERS)
     .filter(p => p && typeof p.playerName === 'string' && p.playerName.trim())
-    .map(p => ({
-      playerName: p.playerName,
-      playerId: p.playerId,
-      photo: hasText(p.photo) ? p.photo : defaultPhoto,
-    }));
+    .map(p => {
+      const photo = hasText(p.photo) ? p.photo : defaultPhoto;
+      const photos = cleanPhotos(p.photos, photo);
+      return { playerName: p.playerName, playerId: p.playerId, photo, ...(photos.length ? { photos } : {}) };
+    });
+}
+
+// Extra player photos: https links only, at most MAX_PLAYER_PHOTOS, no
+// duplicates and not the main photo again.
+const MAX_PLAYER_PHOTOS = 8;
+function cleanPhotos(photos, main) {
+  if (!Array.isArray(photos)) return [];
+  const out = [];
+  for (const u of photos) {
+    if (typeof u !== 'string') continue;
+    const url = u.trim();
+    if (!/^https:\/\/[^\s"'<>]{4,1000}$/.test(url) || url === main || out.includes(url)) continue;
+    out.push(url);
+    if (out.length >= MAX_PLAYER_PHOTOS) break;
+  }
+  return out;
 }
 
 // ─── Player-identity validation ─────────────────────────────────────────
@@ -443,6 +470,7 @@ const getAllTeams = async (req, res) => {
             teamTag: 1,
             logo: 1,
             teamFlag: 1,
+            createdBy: 1,
             playersCount: { $size: '$players' },
           },
         },
@@ -540,6 +568,26 @@ const bulkSearchTeams = async (req, res) => {
   }
 };
 
+// Writes `setOps` (already validated) and re-syncs every MatchData that
+// snapshotted this team. Shared by updateTeam and the owner's approval of a
+// public edit (publicTeams.controller.js). Returns the lean team or null.
+async function writeTeamChanges(teamId, setOps) {
+  const updatedTeam = await Team.findByIdAndUpdate(teamId, { $set: setOps }, { new: true, runValidators: true }).lean();
+  if (!updatedTeam) return null;
+  // Any match already created for this team snapshotted its display fields
+  // into MatchData at creation time (see createMatchDataForMatchDoc) and
+  // never re-reads from Team afterwards. Re-run the same reconciliation a
+  // Group-slot resave already triggers so a rename/logo change here shows
+  // up in already-created matches too, instead of only in future ones.
+  if (setOps.teamFullName || setOps.teamTag || setOps.logo !== undefined || setOps.teamFlag !== undefined) {
+    Group.find({ 'slots.team': updatedTeam._id }).select('_id').lean()
+      .then(groups => Promise.all(groups.map(g => syncMatchDataTeamsForGroup(g._id))))
+      .catch(err => console.error(`[TEAMS] Failed to sync MatchData after team update id=${teamId}:`, err.message));
+  }
+  console.log(`[TEAMS] updated id=${teamId} players=${updatedTeam.players.length}`);
+  return updatedTeam;
+}
+
 // ─── Update team info (atomic — no full-doc load/save) ─────────────────
 const updateTeam = async (req, res) => {
   try {
@@ -577,26 +625,8 @@ const updateTeam = async (req, res) => {
       if (!validation.ok) return res.status(400).json({ error: validation.error });
     }
 
-    const updatedTeam = await Team.findByIdAndUpdate(
-      req.params.id,
-      { $set: setOps },
-      { new: true, runValidators: true }
-    ).lean();
-
+    const updatedTeam = await writeTeamChanges(req.params.id, setOps);
     if (!updatedTeam) return res.status(404).json({ error: 'Team not found' });
-
-    // Any match already created for this team snapshotted its display fields
-    // into MatchData at creation time (see createMatchDataForMatchDoc) and
-    // never re-reads from Team afterwards. Re-run the same reconciliation a
-    // Group-slot resave already triggers so a rename/logo change here shows
-    // up in already-created matches too, instead of only in future ones.
-    if (setOps.teamFullName || setOps.teamTag || setOps.logo !== undefined || setOps.teamFlag !== undefined) {
-      Group.find({ 'slots.team': updatedTeam._id }).select('_id').lean()
-        .then(groups => Promise.all(groups.map(g => syncMatchDataTeamsForGroup(g._id))))
-        .catch(err => console.error(`[TEAMS] Failed to sync MatchData after team update id=${req.params.id}:`, err.message));
-    }
-
-    console.log(`[TEAMS] updated id=${req.params.id} players=${updatedTeam.players.length}`);
     res.json(sanitizeTeam(updatedTeam, req.session?.userId));
   } catch (err) {
     if (err.code === 11000) {
@@ -615,8 +645,8 @@ const deleteTeam = async (req, res) => {
     }
     const existing = await Team.findById(req.params.id).select('createdBy').lean();
     if (!existing) return res.status(404).json({ error: 'Team not found' });
-    if (!(await canMutateTeam(req, existing.createdBy))) {
-      return res.status(403).json({ error: 'Not authorized to delete this team' });
+    if (!(await canDeleteTeam(req, existing.createdBy))) {
+      return res.status(403).json({ error: "Only admins, sub-admins, official accounts and the team's creator can delete teams" });
     }
 
     const deleted = await Team.findByIdAndDelete(req.params.id).lean();
@@ -745,6 +775,10 @@ const removeMultiplePlayersFromTeam = async (req, res) => {
 };
 
 module.exports = {
+  // Shared with publicTeams.controller.js.
+  normalizePlayers,
+  validatePlayerIds,
+  writeTeamChanges,
   createTeam,
   bulkImportTeams,
   checkBulkImportTags,

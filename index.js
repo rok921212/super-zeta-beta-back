@@ -313,6 +313,13 @@ app.use('/api/admin-panel', adminPanelRoutes);
   const { createDirectorSettingsRouter, getDirectorSettingsService } = require('./route/directorSettings.route.js');
   app.use('/api/director-settings', createDirectorSettingsRouter({ service: getDirectorSettingsService() }));
 }
+// Event codes + public team edits (owner routes under /api, the no-login
+// look-up/submit under /api/public). Before the other /api/public routers.
+{
+  const publicTeams = require('./route/publicTeams.route.js');
+  app.use('/api', publicTeams.router);
+  app.use('/api/public', publicTeams.publicRouter);
+}
 app.use('/api', groupRoutes);
 // Mount matchRoutes before tournamentRoutes to handle nested routes
 app.use('/api', matchRoutes);

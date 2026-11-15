@@ -74,6 +74,8 @@ const loginUser = async (req, res) => {
         username: user.username,
         email: user.email,
         isAdmin: user.isAdmin,
+        isSubAdmin: !!user.isSubAdmin,
+        isOfficial: !!user.isOfficial,
         relayToken: user.relayToken,
       },
       token,

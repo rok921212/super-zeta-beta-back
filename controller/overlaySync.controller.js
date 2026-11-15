@@ -105,10 +105,33 @@ const logoFlagShape = (lf) => ({ on: lf?.on !== false, stamp: Number(lf?.stamp) 
 // Info tile (DisplayHud): the view and built-in theme the account's Info overlay link shows.
 const INFO_VIEW_RE = /^[A-Za-z0-9_]{1,40}$/;
 const INFO_THEME_RE = /^Theme\d{1,3}$/;
+// Rotation: the Info link plays a list of views on a timer. Each overlay works
+// out the current item from `stamp` + `intervalSec` on its own clock
+// (front/src/dashboard/overlayInfo.ts), so a rotation costs one push when it
+// is saved and nothing while it plays.
+const INFO_ROTATION_MAX = 20;
+const cleanRotationItem = (it) => {
+  if (!it || typeof it.view !== 'string' || !INFO_VIEW_RE.test(it.view)) return null;
+  const theme = it.theme ?? null;
+  if (theme !== null && !(typeof theme === 'string' && INFO_THEME_RE.test(theme))) return null;
+  const page = it.page ?? null;
+  if (page !== null && !(Number.isInteger(page) && page >= 0 && page < 50)) return null;
+  return { view: it.view, theme, page };
+};
+// null = invalid; a rotation needs at least two items.
+const cleanRotation = (r, stamp) => {
+  if (!r || !Array.isArray(r.items) || r.items.length < 2 || r.items.length > INFO_ROTATION_MAX) return null;
+  const items = r.items.map(cleanRotationItem);
+  if (items.some((it) => !it)) return null;
+  const intervalSec = Number(r.intervalSec);
+  if (!Number.isInteger(intervalSec) || intervalSec < 10 || intervalSec > 3600) return null;
+  return { items, shuffle: r.shuffle === true, intervalSec, stamp };
+};
 const overlayInfoShape = (oi) => ({
   view: typeof oi?.view === 'string' && INFO_VIEW_RE.test(oi.view) ? oi.view : 'OverAllData',
   theme: typeof oi?.theme === 'string' && INFO_THEME_RE.test(oi.theme) ? oi.theme : null,
   stamp: Number(oi?.stamp) || 0,
+  rotation: oi?.rotation ? cleanRotation(oi.rotation, Number(oi.rotation.stamp) || 0) : null,
 });
 
 // The account's API-enabled round, if it has one.
@@ -319,9 +342,17 @@ const sendOverlayInfo = async (req, res) => {
     if (!owned.rooms) return res.status(owned.status).json({ message: owned.message });
 
     const stamp = Date.now();
-    const overlayInfo = { view, theme, stamp };
+    // `rotation` absent/null = a single view (and stops any rotation).
+    let rotation = null;
+    if (req.body?.rotation) {
+      rotation = cleanRotation(req.body.rotation, stamp);
+      if (!rotation) return res.status(400).json({ message: `Rotation needs 2-${INFO_ROTATION_MAX} known views and 10-3600 s per view` });
+    }
+    const overlayInfo = { view, theme, stamp, rotation };
     await User.updateOne({ _id: req.session.userId }, { $set: { overlayInfo } });
-    const isRanking = PAGE_VIEWS.has(view);
+    // A rotation drives ranking pages on each overlay itself, so the push
+    // must not hold a page in rankingPager.ts.
+    const isRanking = !rotation && PAGE_VIEWS.has(view);
     const pageCmd = { view: isRanking ? view : 'Info', page: isRanking ? page : null, stamp, info: overlayInfo };
     getSocket().to(owned.rooms).emit('publicDataInvalidated', {
       tournamentId, roundId, scope: 'round', reason: 'overlayPage', pageCmd,

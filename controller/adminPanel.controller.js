@@ -118,7 +118,7 @@ const createUser = async (req, res) => {
 const setUserAccess = async (req, res) => {
   try {
     const { id } = req.params;
-    const { isSubAdmin } = req.body || {};
+    const { isSubAdmin, isOfficial } = req.body || {};
     const maxMatches = parseMaxMatches(req.body?.maxMatches);
     if (!maxMatches.ok) {
       return res.status(400).json({ message: 'maxMatches must be a whole number >= 0 (0 = unlimited)' });
@@ -136,20 +136,21 @@ const setUserAccess = async (req, res) => {
       // A full admin can't also be a sub-admin; ignore the flag for admins.
       $set.isSubAdmin = target.isAdmin ? false : !!isSubAdmin;
     }
+    if (isOfficial !== undefined) $set.isOfficial = !!isOfficial;
     if (maxMatches.value !== undefined) $set.maxMatches = maxMatches.value;
     const $unset = {};
     if (allowedThemes.value === null) $unset.allowedThemes = 1;
     else if (allowedThemes.value !== undefined) $set.allowedThemes = allowedThemes.value;
 
     if (Object.keys($set).length === 0 && Object.keys($unset).length === 0) {
-      return res.status(400).json({ message: 'Nothing to update (send isSubAdmin, maxMatches and/or allowedThemes)' });
+      return res.status(400).json({ message: 'Nothing to update (send isSubAdmin, isOfficial, maxMatches and/or allowedThemes)' });
     }
 
     const update = {};
     if (Object.keys($set).length) update.$set = $set;
     if (Object.keys($unset).length) update.$unset = $unset;
     const updated = await User.findByIdAndUpdate(id, update, { new: true })
-      .select('username email isAdmin isSubAdmin maxMatches allowedThemes lastLoginAt loginCount createdAt')
+      .select('username email isAdmin isSubAdmin isOfficial maxMatches allowedThemes lastLoginAt loginCount createdAt')
       .maxTimeMS(5000);
 
     console.log(`[admin-panel] access set id=${id} ${JSON.stringify(update)} by=${req.authUser._id}`);
@@ -232,7 +233,7 @@ const overview = async (req, res) => {
   try {
     const [users, tAgg, rAgg, mAgg, apiRounds] = await Promise.all([
       User.find()
-        .select('username email isAdmin isSubAdmin maxMatches allowedThemes lastLoginAt loginCount createdAt')
+        .select('username email isAdmin isSubAdmin isOfficial maxMatches allowedThemes lastLoginAt loginCount createdAt')
         .sort({ createdAt: 1 })
         .lean(),
       // Tournament.userId, Round.createdBy, Match.userId are the owner fields.

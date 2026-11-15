@@ -10,6 +10,9 @@ const userSchema = new mongoose.Schema({
   // grants NO extra access (not the admin panel, not cross-account data) —
   // a sub-admin is an ordinary dashboard user whose match creation is capped.
   isSubAdmin: { type: Boolean, default: false },
+  // "Official": an organiser account trusted to delete teams (with admins,
+  // sub-admins and each team's own creator). teams.controller.js canDeleteTeam.
+  isOfficial: { type: Boolean, default: false },
   // Max matches this account may create. 0 (or unset) = unlimited. Ignored
   // entirely for full admins (isAdmin), who are always unlimited. Enforced in
   // controller/match.controller.js#createMatchInRoundInTournament.
@@ -57,6 +60,8 @@ const userSchema = new mongoose.Schema({
       view: { type: String, default: 'OverAllData' },
       theme: { type: String, default: null },
       stamp: { type: Number, default: 0 },
+      // Info link rotation (overlaySync.controller.js cleanRotation); null = single view.
+      rotation: { type: mongoose.Schema.Types.Mixed, default: null },
     }, { _id: false }),
     select: false,
   },
