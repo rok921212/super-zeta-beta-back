@@ -16,7 +16,7 @@ const FIRST_NUMBER = 9;
 
 /** Overlay view keys a slot may use — keep in step with front/src/dashboard/overlayViews.ts. */
 const VIEW_KEYS = [
-  'Alerts', 'Lower', 'Upper', 'Dom', 'intro', 'LiveStats', 'LiveFrags', 'LiveData', 'Recall',
+  'Alerts', 'Lower', 'Upper', 'Dom', 'intro', 'LiveStats', 'LiveFrags', 'LiveData', 'Recall', 'AirdropInfo',
   'OverAllData', 'OverallFrags',
   'mvp', 'Achive', 'WwcdStats', 'WwcdSummary', 'MatchSummary', 'MatchData', 'MatchFragrs', 'playerH2H', 'TeamH2H',
   'Champions', '1stRunnerUp', '2ndRunnerUp', 'EventMvp',
