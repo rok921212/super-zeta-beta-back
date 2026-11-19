@@ -54,6 +54,8 @@ const playerStatsSchema = new Schema({
   outsideBlueCircleTime: { type: Number, default: 0, min: 0 },
   knockouts: { type: Number, default: 0, min: 0 },
   rescueTimes: { type: Number, default: 0, min: 0 },
+  // Rondo recalls used this game (utils/recallTracker.js).
+  recallsUsed: { type: Number, default: 0, min: 0 },
   useSmokeGrenadeNum: { type: Number, default: 0, min: 0 },
   useFragGrenadeNum: { type: Number, default: 0, min: 0 },
   useBurnGrenadeNum: { type: Number, default: 0, min: 0 },

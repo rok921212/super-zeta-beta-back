@@ -23,7 +23,7 @@ function playerKey(player) {
 const TRACKED_FIELDS = [
   'killNum', 'health', 'damage', 'assists', 'knockouts',
   'liveState', 'bHasDied', 'headShotNum', 'survivalTime',
-  'rescueTimes', 'inDamage', 'heal', 'rank',
+  'rescueTimes', 'inDamage', 'heal', 'rank', 'recallsUsed',
 ];
 
 // Fields protobufCodec.js's toProtoPlayer already hardcodes to 0 regardless

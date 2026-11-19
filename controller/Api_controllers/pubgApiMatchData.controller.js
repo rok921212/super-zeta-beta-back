@@ -26,6 +26,7 @@ const MatchModel = require('../../models/match.model');
 const { matchDataEpoch, matchSelectionEpoch, rosterEpoch } = require('../../utils/writeEpoch');
 const { monitorEventLoopDelay } = require('perf_hooks');
 const { applyFullSnapshot, isCarriedOver } = require('../../utils/liveSnapshot');
+const { nextRecallsUsed } = require('../../utils/recallTracker');
 const { buildRosterOwners, slotPlayersForTeam } = require('../../utils/slotRouting');
 
 // Matches already warned about two teams sharing a slot number.
@@ -2055,6 +2056,11 @@ socket.on('relayPing', (cb) => {
       }
     }
 
+    // Rondo recall counts (utils/recallTracker.js): per match, reset when the
+    // desktop reports a new game (its game epoch).
+    const recallKey = `${String(userId)}:${String(matchId)}`;
+    const recallEpoch = relayStateByUser.get(String(userId))?.gameEpoch ?? null;
+
     for (const team of matchData.teams) {
       const newTeamPlayers = [];
       const usedUIds = new Set();
@@ -2154,6 +2160,8 @@ socket.on('relayPing', (cb) => {
             ...clampedNumericPlayerStats(apiPlayer),
           };
         }
+
+        finalPlayer.recallsUsed = nextRecallsUsed(recallKey, recallEpoch, uid, matchPlayer, finalPlayer);
 
         newTeamPlayers.push(finalPlayer);
         usedUIds.add(uid);

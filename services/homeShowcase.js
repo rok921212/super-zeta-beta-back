@@ -20,7 +20,7 @@ const KEY = 'homeShowcase';
 const MAX_TEAMS = 25;
 const MAX_PLAYERS = 4;
 const MAX_BYTES = 300 * 1024;
-const THEMES = ['Theme1', 'Theme2', 'Theme3', 'Theme4', 'Theme5', 'Theme6', 'Theme7', 'Theme8'];
+const THEMES = ['Theme1', 'Theme2', 'Theme3', 'Theme4', 'Theme5', 'Theme6', 'Theme7', 'Theme8', 'Theme9'];
 
 const AppSettings = () => modelFor(getOverlayConnection());
 

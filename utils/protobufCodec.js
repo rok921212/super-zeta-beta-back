@@ -32,7 +32,7 @@ const OPTIONAL_INT_FIELDS = [
   'killNumByGrenade', 'rank', 'headShotNum', 'survivalTime', 'driveDistance',
   'marchDistance', 'assists', 'knockouts', 'rescueTimes',
   'useSmokeGrenadeNum', 'useFragGrenadeNum', 'useBurnGrenadeNum',
-  'useFlashGrenadeNum', 'contribution', 'heal',
+  'useFlashGrenadeNum', 'contribution', 'heal', 'recallsUsed',
 ];
 const OPTIONAL_BOOL_FIELDS = ['isFiring', 'bHasDied', 'isOutsideBlueCircle'];
 // Display strings — `optional` in overlay.proto. matchTeamDiff.js only puts

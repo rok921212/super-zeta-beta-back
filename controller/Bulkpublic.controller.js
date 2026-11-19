@@ -78,7 +78,7 @@ const ACHIVE_MATCH_LIST_FIELDS = [
 const IDENTITY_PLAYER_FIELDS = ['_id', 'uId', 'playerName', 'picUrl'];
 const LIGHT_PLAYER_FIELDS = [
   ...IDENTITY_PLAYER_FIELDS,
-  'killNum', 'liveState', 'bHasDied', 'rank', 'isFiring', 'isOutsideBlueCircle', 'survivalTime',
+  'killNum', 'liveState', 'bHasDied', 'rank', 'isFiring', 'isOutsideBlueCircle', 'survivalTime', 'recallsUsed',
 ];
 const MID_PLAYER_FIELDS = [
   ...LIGHT_PLAYER_FIELDS,

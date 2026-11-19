@@ -121,7 +121,7 @@ test('theme round trip: export from one account, import into another as a named,
   const done = await importFile(BOB, file.bytes, `?name=${encodeURIComponent('  Bob finals ')}`);
   assert.equal(done.status, 201);
   assert.equal(done.json.theme.name, 'Bob finals');
-  assert.equal(done.json.theme.number, 9);
+  assert.equal(done.json.theme.number, 10);
   assert.deepEqual(done.json.theme.slots.map((s) => [s.viewKey, s.name, s.publishedRev]).sort(), [['Alerts', 'Kill alerts', 1], ['Lower', 'Lower bar', 1]]);
   assert.deepEqual(done.json.warnings, []);
 

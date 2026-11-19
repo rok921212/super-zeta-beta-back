@@ -97,19 +97,19 @@ test('designer on real MongoDB', { skip: !ENABLED && 'set MONGO_IT=1 to run' }, 
     await t.test('custom themes on Mongo', async () => {
       const t9 = await app.call('POST', '/api/custom-themes', { user: A, body: {} });
       assert.equal(t9.status, 201, JSON.stringify(t9.json));
-      assert.equal(t9.json.number, 9);
+      assert.equal(t9.json.number, 10);
       const t10 = (await app.call('POST', '/api/custom-themes', { user: A, body: {} })).json;
-      assert.equal(t10.number, 10);
+      assert.equal(t10.number, 11);
       let s = await app.call('PUT', `/api/custom-themes/${t9.json._id}/slots/Lower`, { user: A, body: { layoutId: id } });
       assert.equal(s.status, 200, JSON.stringify(s.json));
       assert.deepEqual(s.json.slots.map((x) => [x.viewKey, x.publishedRev]), [['Lower', 1]]);
       s = await app.call('PUT', `/api/custom-themes/${t10._id}/slots/Alerts`, { user: A, body: { layoutId: id } });
       assert.deepEqual(s.json.slots.map((x) => x.viewKey), ['Alerts']);
       const list = (await app.call('GET', '/api/custom-themes', { user: A })).json;
-      assert.equal(list.find((x) => x.number === 9).slots.length, 0, 'moved out of Theme9');
+      assert.equal(list.find((x) => x.number === 10).slots.length, 0, 'moved out of Theme10');
       assert.equal((await app.call('DELETE', `/api/overlay-layouts/${id}`, { user: A })).status, 204);
       const after = (await app.call('GET', '/api/custom-themes', { user: A })).json;
-      assert.equal(after.find((x) => x.number === 10).slots.length, 0, 'deleted layout cleared from its slot');
+      assert.equal(after.find((x) => x.number === 11).slots.length, 0, 'deleted layout cleared from its slot');
     });
 
     await t.test('cache on Mongo: cached lookups survive serialisation, 304 without the draft, fresh after a write', async () => {

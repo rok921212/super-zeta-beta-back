@@ -36,7 +36,7 @@ function parseMaxMatches(raw) {
 
 // Normalise allowedThemes: undefined = not sent, null = every theme (unset),
 // otherwise a de-duplicated list of built-in theme ids (Theme1, Theme2, …).
-const THEME_ID_RE = /^Theme[1-9]d{0,2}$/;
+const THEME_ID_RE = /^Theme[1-9]\d{0,2}$/;
 function parseAllowedThemes(raw) {
   if (raw === undefined) return { ok: true, value: undefined };
   if (raw === null) return { ok: true, value: null };
