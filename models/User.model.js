@@ -45,10 +45,16 @@ const userSchema = new mongoose.Schema({
   },
   // SWITCH FLAGS on DisplayHud (overlaySync.controller.js setLogoFlag): while
   // `on`, every theme alternates each team's logo with its flag; off = logo
-  // only. `stamp` (ms) lets an overlay tell a newer answer from an older one.
+  // only. `seconds` = how long the logo and the flag each stay (default 5).
+  // `stamp` (ms) lets an overlay tell a newer answer from an older one.
   logoFlag: {
     type: new mongoose.Schema({
       on: { type: Boolean, default: true },
+      seconds: { type: Number, default: 5, min: 1, max: 60 },
+      // DisplayHud #1 STATS: LiveStats shows the leader's team + player stats.
+      topStats: { type: Boolean, default: false },
+      // DisplayHud HIGHLIGHT: played match cards on HighlightSchedule show the match MVP or the WWCD team.
+      highlight: { type: String, enum: ['mvp', 'stats'], default: 'mvp' },
       stamp: { type: Number, default: 0 },
     }, { _id: false }),
     select: false,

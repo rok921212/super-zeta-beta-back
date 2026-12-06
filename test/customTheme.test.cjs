@@ -1,5 +1,5 @@
 'use strict';
-// Custom themes (Theme10+): numbering, ownership, slot rules, and cleanup when
+// Custom themes (Theme11+): numbering, ownership, slot rules, and cleanup when
 // a layout is deleted. Real routers + controllers over the in-memory stores.
 
 const test = require('node:test');
@@ -22,28 +22,28 @@ test('auth is required', async () => {
   assert.equal((await app.call('GET', '/api/custom-themes')).status, 401);
 });
 
-test('themes are numbered 10, 11, 12 per owner (built-ins end at Theme9); names default to "Theme N"', async () => {
+test('themes are numbered 11, 12, 13 per owner (built-ins end at Theme10); names default to "Theme N"', async () => {
   const a = await app.call('POST', '/api/custom-themes', { user: ALICE, body: {} });
   const b = await app.call('POST', '/api/custom-themes', { user: ALICE, body: { name: 'Finals pack' } });
   const c = await app.call('POST', '/api/custom-themes', { user: BOB, body: {} });
   assert.equal(a.status, 201);
-  assert.equal(a.json.number, 10);
-  assert.equal(a.json.label, 'Theme10');
-  assert.equal(a.json.name, 'Theme 10');
-  assert.equal(b.json.number, 11);
+  assert.equal(a.json.number, 11);
+  assert.equal(a.json.label, 'Theme11');
+  assert.equal(a.json.name, 'Theme 11');
+  assert.equal(b.json.number, 12);
   assert.equal(b.json.name, 'Finals pack');
-  assert.equal(c.json.number, 10, 'numbering is per owner');
+  assert.equal(c.json.number, 11, 'numbering is per owner');
   const list = await app.call('GET', '/api/custom-themes', { user: ALICE });
-  assert.deepEqual(list.json.map((t) => t.number), [10, 11]);
+  assert.deepEqual(list.json.map((t) => t.number), [11, 12]);
 });
 
 test('a new theme never takes a name another theme already has', async () => {
   const CAROL = '65f0000000000000000000d4';
   const a = (await app.call('POST', '/api/custom-themes', { user: CAROL, body: { name: 'Theme 9' } })).json;
   const b = (await app.call('POST', '/api/custom-themes', { user: CAROL, body: { name: 'theme 9' } })).json;
-  const c = (await app.call('POST', '/api/custom-themes', { user: CAROL, body: {} })).json; // default "Theme 12"
-  assert.deepEqual([a.name, b.name, c.name], ['Theme 9', 'theme 9 (2)', 'Theme 12']);
-  assert.deepEqual([a.number, b.number, c.number], [10, 11, 12]);
+  const c = (await app.call('POST', '/api/custom-themes', { user: CAROL, body: {} })).json; // default "Theme 13"
+  assert.deepEqual([a.name, b.name, c.name], ['Theme 9', 'theme 9 (2)', 'Theme 13']);
+  assert.deepEqual([a.number, b.number, c.number], [11, 12, 13]);
 });
 
 test('slots: set, move between themes, replace, clear; validation + ownership', async () => {
@@ -107,7 +107,7 @@ test('rename + delete; numbers continue from the highest remaining', async () =>
   assert.equal((await app.call('DELETE', `/api/custom-themes/${b._id}`, { user: u })).status, 204);
   assert.equal((await app.call('DELETE', `/api/custom-themes/${b._id}`, { user: u })).status, 404);
   const c = (await app.call('POST', '/api/custom-themes', { user: u, body: {} })).json;
-  assert.equal(c.number, 11, 'top number is reused after the top theme was deleted');
+  assert.equal(c.number, 12, 'top number is reused after the top theme was deleted');
   assert.equal((await app.call('DELETE', `/api/custom-themes/${a._id}`, { user: BOB })).status, 404);
 });
 

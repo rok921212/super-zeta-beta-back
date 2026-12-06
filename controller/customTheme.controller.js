@@ -1,7 +1,7 @@
-// Custom themes API (Theme10, Theme11, …): owner-scoped groups of Designer
-// layouts, one per overlay view. New numbers start at 10 (after the built-in
-// Theme1-9) and are allocated per owner as max + 1. Themes made before the
-// built-in Theme9 existed keep their number 9 (the model still allows it);
+// Custom themes API (Theme11, Theme12, …): owner-scoped groups of Designer
+// layouts, one per overlay view. New numbers start at 11 (after the built-in
+// Theme1-10) and are allocated per owner as max + 1. Themes made before the
+// built-in Theme9/Theme10 existed keep their number 9/10 (the model allows it);
 // they are keyed `custom:<id>` everywhere, so only the label overlaps.
 //
 // Rules:
@@ -14,7 +14,7 @@ const { sendConditionalJson } = require('../utils/conditionalJson.js');
 const { uniqueThemeName } = require('../utils/themeName.js');
 
 const OBJECT_ID_RE = /^[a-f0-9]{24}$/i;
-const FIRST_NUMBER = 10;
+const FIRST_NUMBER = 11;
 
 /** Overlay view keys a slot may use — keep in step with front/src/dashboard/overlayViews.ts. */
 const VIEW_KEYS = [

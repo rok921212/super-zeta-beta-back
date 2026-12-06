@@ -17,7 +17,7 @@ const {
 const { getSocket } = require('../socket.js');
 const { notifyRoundStructureChanged } = require('../utils/roundStructure.js');
 const { normalizeSmashPoint } = require('../utils/smashPoint.js');
-const { saveLiveMatchSnapshot } = require('./Api_controllers/pubgApiMatchData.controller.js');
+const { saveLiveMatchSnapshot, ingestHttpRecovery } = require('./Api_controllers/pubgApiMatchData.controller.js');
 const { bumpRound } = require('../utils/publicRevision.js');
 
 // Convert time to 12-hour
@@ -307,6 +307,15 @@ const saveCurrentMatchData = async (req, res) => {
     const userId = req.session.userId;
     let { tournamentId, roundId, matchId } = req.body || {};
 
+    // HTTP RECOVER (desktop): the body also carries the game's full player
+    // list, read over HTTP from ob.exe because the socket dropped ticks.
+    // Apply it to the live state first, then save below as usual.
+    let recovered = null;
+    if (req.body && req.body.snapshot) {
+      recovered = await ingestHttpRecovery(userId, req.body.snapshot);
+    }
+    const withRecovered = (o) => (recovered ? { ...o, recovered } : o);
+
     if (matchId) {
       if (!mongoose.Types.ObjectId.isValid(matchId)) {
         return res.status(400).json({ success: false, message: 'Invalid matchId' });
@@ -328,7 +337,7 @@ const saveCurrentMatchData = async (req, res) => {
       if (!selection) {
         // Not an error — the schedule / match-data pages can be open with no
         // match selected for this round yet.
-        return res.status(200).json({ success: true, saved: false, reason: 'no-selected-match' });
+        return res.status(200).json(withRecovered({ success: true, saved: false, reason: 'no-selected-match' }));
       }
       matchId = String(selection.matchId);
     }
@@ -336,7 +345,7 @@ const saveCurrentMatchData = async (req, res) => {
     const result = await saveLiveMatchSnapshot({ matchId, userId });
 
     if (!result.saved) {
-      return res.status(200).json({ success: true, saved: false, reason: result.reason });
+      return res.status(200).json(withRecovered({ success: true, saved: false, reason: result.reason }));
     }
 
     // Bump the round's authoritative publicRev — this busts the backend public
@@ -352,12 +361,12 @@ const saveCurrentMatchData = async (req, res) => {
       }
     }
 
-    return res.status(200).json({
+    return res.status(200).json(withRecovered({
       success: true,
       saved: true,
       matchId: result.matchId,
       savedAt: result.savedAt,
-    });
+    }));
   } catch (err) {
     console.error('[saveCurrentMatchData]', err);
     return res.status(500).json({ success: false, message: err.message });

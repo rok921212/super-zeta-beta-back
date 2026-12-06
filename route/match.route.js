@@ -17,6 +17,17 @@ router.post(
   matchController.saveCurrentMatchData
 );
 
+// HTTP RECOVER (desktop app button): same as save-current, but the body also
+// carries `snapshot`, the game's full player list the desktop read over HTTP
+// from ob.exe (:10086) because its socket dropped. Applied to the live state,
+// then saved to MongoDB in the same request. The body may arrive gzip-encoded
+// (express.json inflates it).
+router.post(
+  '/match/http-recover',
+  requireAuth,
+  matchController.saveCurrentMatchData
+);
+
 // Create a match inside specific tournament and round
 router.post(
   '/tournaments/:tournamentId/rounds/:roundId/matches',

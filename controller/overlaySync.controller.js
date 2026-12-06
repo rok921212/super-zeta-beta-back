@@ -100,7 +100,22 @@ async function announce(userId, payload, previous = null) {
 
 // SWITCH FLAGS (DisplayHud): whether the themes alternate each team's logo
 // with its flag. Unset = on, the behaviour before the switch existed.
-const logoFlagShape = (lf) => ({ on: lf?.on !== false, stamp: Number(lf?.stamp) || 0 });
+// `seconds`: how long the logo and the flag each stay on screen (1-60, default 5).
+const LOGO_FLAG_DEFAULT_SECONDS = 5;
+const logoFlagSeconds = (v) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= 1 && n <= 60 ? n : LOGO_FLAG_DEFAULT_SECONDS;
+};
+// The same stored setting carries two more DisplayHud switches, so they reach
+// every overlay through the same answer and push (no relay change):
+// topStats (#1 STATS on LiveStats) and highlight ('mvp' | 'stats', HighlightSchedule).
+const logoFlagShape = (lf) => ({
+  on: lf?.on !== false,
+  seconds: logoFlagSeconds(lf?.seconds),
+  topStats: lf?.topStats === true,
+  highlight: lf?.highlight === 'stats' ? 'stats' : 'mvp',
+  stamp: Number(lf?.stamp) || 0,
+});
 
 // Info tile (DisplayHud): the view and built-in theme the account's Info overlay link shows.
 const INFO_VIEW_RE = /^[A-Za-z0-9_]{1,40}$/;
@@ -371,9 +386,25 @@ const sendOverlayInfo = async (req, res) => {
 const setLogoFlag = async (req, res) => {
   try {
     const userId = req.session.userId;
-    if (typeof req.body?.on !== 'boolean') return res.status(400).json({ message: 'on must be true or false' });
-    const logoFlag = { on: req.body.on, stamp: Date.now() };
-    const before = await User.findById(userId).select('overlaySync').lean();
+    // Either field may come alone: the other keeps its stored value.
+    const { on, seconds, topStats, highlight } = req.body || {};
+    if (on !== undefined && typeof on !== 'boolean') return res.status(400).json({ message: 'on must be true or false' });
+    const secs = Math.round(Number(seconds));
+    if (seconds !== undefined && !(Number.isFinite(secs) && secs >= 1 && secs <= 60)) {
+      return res.status(400).json({ message: 'seconds must be between 1 and 60' });
+    }
+    if (topStats !== undefined && typeof topStats !== 'boolean') return res.status(400).json({ message: 'topStats must be true or false' });
+    if (highlight !== undefined && highlight !== 'mvp' && highlight !== 'stats') return res.status(400).json({ message: "highlight must be 'mvp' or 'stats'" });
+    if (on === undefined && seconds === undefined && topStats === undefined && highlight === undefined) return res.status(400).json({ message: 'nothing to change' });
+    const before = await User.findById(userId).select('overlaySync logoFlag').lean();
+    const current = logoFlagShape(before?.logoFlag);
+    const logoFlag = {
+      on: on === undefined ? current.on : on,
+      seconds: seconds === undefined ? current.seconds : secs,
+      topStats: topStats === undefined ? current.topStats : topStats,
+      highlight: highlight === undefined ? current.highlight : highlight,
+      stamp: Date.now(),
+    };
     await User.updateOne({ _id: userId }, { $set: { logoFlag } });
     res.json(logoFlag);
     try {

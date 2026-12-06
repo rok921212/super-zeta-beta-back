@@ -416,6 +416,13 @@ async function saveLiveMatchSnapshot({ matchId, userId }) {
   return { saved: true, matchId: String(matchId), savedAt: new Date().toISOString() };
 }
 
+// Set by startLiveMatchUpdater (it needs that closure's pollForUser).
+let httpRecoveryHandler = null;
+async function ingestHttpRecovery(userId, data) {
+  if (!httpRecoveryHandler) return { applied: false, reason: 'live-updater-not-started', players: 0 };
+  return httpRecoveryHandler(userId, data);
+}
+
 // ─── One-time Index Setup ─────────────────────────────────────────────────────
 const ensureIndexes = async () => {
   try {
@@ -1878,6 +1885,49 @@ socket.on('relayPing', (cb) => {
     }
   }
 
+  // ── HTTP RECOVER (desktop button) ──────────────────────────────────────
+  // The desktop app read the game's full player list over HTTP
+  // (ob.exe :10086 /gettotalplayerlist) and POSTed it here, because its
+  // socket was down and ticks were lost. Apply it like a full snapshot (the
+  // same-game rule keeps dead players this list lacks), run one normal
+  // update pass so liveMatchCache and the overlays catch up, and let the
+  // caller save to MongoDB. Never touches the relay's wireSeq baseline.
+  httpRecoveryHandler = async (userId, data) => {
+    const key = String(userId);
+    const incoming = Array.isArray(data?.playerInfoList) ? data.playerInfoList : [];
+    if (!incoming.length) return { applied: false, reason: 'no-players', players: 0 };
+
+    let state = relayStateByUser.get(key);
+    const prev = state?.players
+      ?? new Map((liveApiPlayersByUser.get(key)?.players || []).map((p) => [playerKeyOf(p), p]).filter(([k]) => k != null));
+    const { players, sameGame, keptDead } = applyFullSnapshot(prev, incoming, playerKeyOf, { newMatch: false });
+    if (state) {
+      state.players = players;
+    } else {
+      // Socket is gone: keep the recovered roster so the next registerRelay
+      // starts from it (it preserves an existing players Map).
+      state = { socketId: null, lastReceivedSeq: null, players, gameEpoch: null };
+      relayStateByUser.set(key, state);
+    }
+    liveApiPlayersByUser.set(key, { players: Array.from(players.values()), at: Date.now() });
+    console.log(c('cyan', `[http-recover] user=${key} players=${incoming.length}→${players.size} sameGame=${sameGame} keptDead=${keptDead}`));
+
+    // One update pass. If a socket tick is mid-pass, it reruns with this data
+    // (coalescing), so wait for it rather than running two passes at once.
+    const deadline = Date.now() + 8000;
+    while (userProcessing.has(key) && Date.now() < deadline) {
+      userProcessing.set(key, true);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (!userProcessing.has(key)) {
+      userProcessing.set(key, false);
+      try { await pollForUser(key); } finally { userProcessing.delete(key); }
+    }
+    // fetchDataOn false: no selected match has Fetch Data on, so the pass above
+    // skipped it and the save below writes what the server already had.
+    return { applied: true, players: players.size, keptDead, sameGame, fetchDataOn: activeUserKeys.has(key) };
+  };
+
   // ─── Per-tick MatchData read cache ──────────────────────────────────────────
   // Every ~2s tick used to re-read the FULL MatchData doc from Atlas, per
   // account — with LIVE_AUTOSAVE off that doc only changes on SAVE DATA or an
@@ -2804,4 +2854,4 @@ socket.on('relayPing', (cb) => {
   setInterval(discoverAndStartPollingUsers, 60000);
 }
 
-module.exports = { startLiveMatchUpdater, getUnmatchedPlayers, markUserActiveForPolling, markUserInactiveForPolling, saveLiveMatchSnapshot, getLiveMatchData, getLiveTickStats, patchLiveMatch };
+module.exports = { startLiveMatchUpdater, getUnmatchedPlayers, markUserActiveForPolling, markUserInactiveForPolling, saveLiveMatchSnapshot, ingestHttpRecovery, getLiveMatchData, getLiveTickStats, patchLiveMatch };
